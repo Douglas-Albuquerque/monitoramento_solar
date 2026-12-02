@@ -5,6 +5,8 @@ Robô Solar Dashboard - Coleta status das usinas e grava no MariaDB.
 import os
 import base64
 import json
+import fcntl
+import signal
 import requests
 import logging
 from logging.handlers import RotatingFileHandler
@@ -58,7 +60,7 @@ if not logger.handlers:
 USINAS = [
     {
         "nome": "UFV-ATLANTA",
-        "responsavel": "Edson - 85988066711",
+        "responsavel": os.getenv("RESPONSAVEL_UFV_ATLANTA", ""),
         "tipo": "growatt_api",
         "plant_id": 310511,  # plant_id da API
         "token_env": "GROWATT_TOKEN_ATLANTA",
@@ -75,7 +77,7 @@ USINAS = [
     },
     {
         "nome": "UFV CASA 4",
-        "responsavel": "Elizaldo - 85988858352",
+        "responsavel": os.getenv("RESPONSAVEL_UFV_CASA4", ""),
         "url_dashboard": "https://home.solarmanpv.com/plant/infos/data",
         "usa_cookies": True,
         "cookie_file": "cookies/cookies_solarman.pkl",
@@ -84,7 +86,7 @@ USINAS = [
     },
     {
         "nome": "UFV-HELENA-1",
-        "responsavel": "Elizaldo - 85988858352",
+        "responsavel": os.getenv("RESPONSAVEL_UFV_HELENA1", ""),
         "tipo": "growatt_api",
         "plant_id": 2480414,
         "token_env": "GROWATT_TOKEN_HELENA1",
@@ -101,7 +103,7 @@ USINAS = [
     },
     {
         "nome": "UFV HELENA-2",
-        "responsavel": "Edson - 85988066711",
+        "responsavel": os.getenv("RESPONSAVEL_UFV_HELENA2", ""),
         "url_login": "https://web3.isolarcloud.com.hk/#/login",
         "usuario_env": "SITE4_USER",
         "senha_env": "SITE4_PASS",
@@ -202,6 +204,106 @@ def salvar_status_historico(
 
 
 GROWATT_API_BASE = "https://openapi.growatt.com/v1"
+
+# Impede que o cron dispare uma nova execução enquanto a anterior ainda
+# estiver rodando (ex.: travada no Selenium), o que acumulava processos
+# Chrome zumbis e esgotava a memória do servidor.
+LOCK_PATH = os.path.join(os.path.dirname(__file__), "coletor.lock")
+
+# Tempo máximo (segundos) para checar UMA usina. Se estourar, aborta só
+# aquela usina (mantém o status anterior) e segue para as demais, em vez
+# de travar o processo inteiro indefinidamente.
+TIMEOUT_POR_USINA_SEGUNDOS = 180
+
+
+class VerificacaoTimeoutError(Exception):
+    pass
+
+
+def _timeout_handler(signum, frame):
+    raise VerificacaoTimeoutError("Tempo limite excedido ao checar usina")
+
+
+def checar_com_timeout(func, cfg, segundos=TIMEOUT_POR_USINA_SEGUNDOS):
+    """
+    Executa uma função de checagem de usina com um timeout de segurança.
+    A exceção é levantada dentro da própria função checada, então os blocos
+    finally (que fecham o driver do Selenium) ainda são executados.
+    """
+    nome = cfg.get("nome", "?")
+    old_handler = signal.signal(signal.SIGALRM, _timeout_handler)
+    signal.alarm(segundos)
+    try:
+        return func(cfg)
+    except VerificacaoTimeoutError:
+        logger.error(
+            f"[{nome}] TIMEOUT: checagem excedeu {segundos}s, abortando esta usina."
+        )
+        raise
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old_handler)
+
+
+# Quando o Solarman responde com a página de rate limit ("Solicitações
+# muito frequentes"), o robô para de bater na CASA 4 por algumas horas em
+# vez de insistir a cada 15 min e piorar o bloqueio. O cooldown é persistido
+# em disco para sobreviver entre execuções (cada execução é um processo novo).
+CASA4_RATE_LIMIT_PATH = os.path.join(os.path.dirname(__file__), "casa4_rate_limit.json")
+CASA4_RATE_LIMIT_COOLDOWN_HORAS = 3
+CASA4_RATE_LIMIT_TEXTO = "solicitações muito frequentes"
+
+
+def casa4_bloqueado_por_rate_limit():
+    """Retorna o datetime até quando pular a CASA 4, ou None se não há bloqueio ativo."""
+    if not os.path.exists(CASA4_RATE_LIMIT_PATH):
+        return None
+    try:
+        with open(CASA4_RATE_LIMIT_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        bloqueado_ate = datetime.fromisoformat(data["bloqueado_ate"])
+        if datetime.now() < bloqueado_ate:
+            return bloqueado_ate
+    except Exception:
+        pass
+    return None
+
+
+def registrar_rate_limit_casa4(horas: int = CASA4_RATE_LIMIT_COOLDOWN_HORAS):
+    bloqueado_ate = datetime.now() + timedelta(hours=horas)
+    with open(CASA4_RATE_LIMIT_PATH, "w", encoding="utf-8") as f:
+        json.dump({"bloqueado_ate": bloqueado_ate.isoformat()}, f)
+    return bloqueado_ate
+
+
+# Evita mandar o alerta de "cookies mortos de verdade" (redirecionado pra
+# tela de login) a cada 15 min enquanto ninguém renova. Só alerta de novo
+# depois que o arquivo de cookies for reescrito (mtime diferente), ou seja,
+# uma vez por "geração" de cookie.
+CASA4_COOKIES_MORTOS_PATH = os.path.join(
+    os.path.dirname(__file__), "casa4_cookies_mortos_alertado.json"
+)
+
+
+def casa4_ja_alertou_cookies_mortos(cookie_path: str) -> bool:
+    if not os.path.exists(CASA4_COOKIES_MORTOS_PATH):
+        return False
+    try:
+        with open(CASA4_COOKIES_MORTOS_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        mtime_atual = os.path.getmtime(cookie_path)
+        return data.get("cookie_mtime") == mtime_atual
+    except Exception:
+        return False
+
+
+def casa4_marcar_alertou_cookies_mortos(cookie_path: str):
+    try:
+        mtime_atual = os.path.getmtime(cookie_path)
+    except OSError:
+        mtime_atual = None
+    with open(CASA4_COOKIES_MORTOS_PATH, "w", encoding="utf-8") as f:
+        json.dump({"cookie_mtime": mtime_atual}, f)
 
 
 def get_growatt_headers(cfg: dict):
@@ -325,15 +427,47 @@ def checar_usina_growatt_api(cfg: dict) -> str:
             return "ERRO"
 
 
+def get_evolution_config():
+    """
+    Lê a configuração da Evolution API do .env.
+
+    Sem defaults embutidos de propósito: URL, instância, chave de API e
+    número de destino são segredo/configuração de ambiente, não código.
+    Se faltar qualquer variável, loga quais faltam e devolve None — o
+    alerta se perde, mas a coleta de status continua normalmente.
+    """
+    obrigatorias = {
+        "EVOLUTION_BASE_URL": "base_url",
+        "EVOLUTION_INSTANCE": "instance",
+        "EVOLUTION_API_KEY": "api_key",
+        "WHATSAPP_NUMBER_ALERTA": "numero",
+    }
+    cfg = {}
+    faltando = []
+    for env_var, chave in obrigatorias.items():
+        valor = os.getenv(env_var)
+        if not valor:
+            faltando.append(env_var)
+        cfg[chave] = valor
+
+    if faltando:
+        logger.error(
+            "[WHATSAPP] Variáveis ausentes no .env: "
+            f"{', '.join(faltando)}. Alerta NÃO enviado."
+        )
+        return None
+
+    return cfg
+
+
 def enviar_whatsapp_alerta(
     nome_usina: str, status_novo: str, status_antigo: str = None, responsavel: str = ""
 ):
-    base_url = os.getenv("EVOLUTION_BASE_URL", "http://10.254.2.210:5080")
-    instance = os.getenv("EVOLUTION_INSTANCE", "Solar")
-    api_key = os.getenv("EVOLUTION_API_KEY", "F0R$@tl1")
-    numero = os.getenv("WHATSAPP_NUMBER_ALERTA", "5585981699862")
+    evo = get_evolution_config()
+    if evo is None:
+        return
 
-    url = f"{base_url}/message/sendText/{instance}"
+    url = f"{evo['base_url']}/message/sendText/{evo['instance']}"
 
     texto = (
         "ALERTA MONITORAMENTO SOLAR\n\n"
@@ -344,7 +478,7 @@ def enviar_whatsapp_alerta(
     )
 
     payload = {
-        "number": numero,
+        "number": evo["numero"],
         "text": texto,
         "options": {
             "delay": 1200,
@@ -354,7 +488,7 @@ def enviar_whatsapp_alerta(
     }
 
     headers = {
-        "apikey": api_key,
+        "apikey": evo["api_key"],
         "Content-Type": "application/json",
     }
 
@@ -364,6 +498,52 @@ def enviar_whatsapp_alerta(
         logger.info(msg)
     except Exception as e:
         msg = f"[WHATSAPP] Erro ao enviar alerta: {e}"
+        logger.error(msg)
+
+
+def enviar_whatsapp_alerta_cookies_expirados(nome_usina: str, responsavel: str = ""):
+    """
+    Alerta específico para cookies realmente inválidos (redirecionado para
+    a tela de login). Separado do alerta de status da usina para não ser
+    confundido com uma queda real de produção.
+    """
+    evo = get_evolution_config()
+    if evo is None:
+        return
+
+    url = f"{evo['base_url']}/message/sendText/{evo['instance']}"
+
+    texto = (
+        "ALERTA MONITORAMENTO SOLAR\n\n"
+        f"Usina: {nome_usina}\n"
+        "Os cookies de acesso ao Solarman expiraram de verdade "
+        "(a sessão caiu na tela de login). É necessário renovar "
+        "manualmente seguindo cookies/manual_att_coockies.txt.\n"
+        f"Responsável técnico: {responsavel or 'não cadastrado'}\n"
+        f"Data/hora: {datetime.now().strftime('%d/%m/%Y %H:%M:%S')}"
+    )
+
+    payload = {
+        "number": evo["numero"],
+        "text": texto,
+        "options": {
+            "delay": 1200,
+            "presence": "composing",
+            "linkPreview": False,
+        },
+    }
+
+    headers = {
+        "apikey": evo["api_key"],
+        "Content-Type": "application/json",
+    }
+
+    try:
+        resp = requests.post(url, headers=headers, json=payload, timeout=15)
+        msg = f"[WHATSAPP] HTTP {resp.status_code} - {resp.text}"
+        logger.info(msg)
+    except Exception as e:
+        msg = f"[WHATSAPP] Erro ao enviar alerta de cookies: {e}"
         logger.error(msg)
 
 
@@ -581,10 +761,19 @@ def checar_ufv_casa4_detalhado(cfg: dict) -> dict:
     """
     import pickle, json as json_mod, time
 
-    driver = criar_driver()
+    driver = None
     nome = cfg["nome"]
     status_geral = "ERRO"
     placas: list[dict] = []
+
+    bloqueado_ate = casa4_bloqueado_por_rate_limit()
+    if bloqueado_ate:
+        logger.warning(
+            f"[{nome}] Pulando checagem: Solarman em rate limit até "
+            f"{bloqueado_ate.strftime('%d/%m/%Y %H:%M')}. Mantendo status anterior."
+        )
+        status_antigo = obter_status_anterior(nome)
+        return {"status_geral": status_antigo or "ERRO", "placas": []}
 
     cookie_path = os.path.join(os.path.dirname(__file__), "..", cfg["cookie_file"])
 
@@ -597,6 +786,7 @@ def checar_ufv_casa4_detalhado(cfg: dict) -> dict:
             logger.error(msg)
             return {"status_geral": "ERRO", "placas": []}
 
+        driver = criar_driver()
         driver.get(cfg["url_dashboard"])
         time.sleep(2)
 
@@ -620,6 +810,37 @@ def checar_ufv_casa4_detalhado(cfg: dict) -> dict:
         logger.info(msg)
         driver.refresh()
         time.sleep(8)
+
+        if CASA4_RATE_LIMIT_TEXTO in (driver.page_source or "").lower():
+            bloqueado_ate = registrar_rate_limit_casa4()
+            msg = (
+                f"[{nome}] (detalhado) Solarman retornou rate limit "
+                f"('Solicitações muito frequentes'). Pausando checagens desta "
+                f"usina até {bloqueado_ate.strftime('%d/%m/%Y %H:%M')}."
+            )
+            logger.warning(msg)
+            status_antigo = obter_status_anterior(nome)
+            return {"status_geral": status_antigo or "ERRO", "placas": []}
+
+        # Sinal real de cookie morto: o Solarman redireciona para a tela de
+        # login quando a sessão não autentica de verdade (diferente do rate
+        # limit, que mantém a URL do dashboard). É mais confiável do que
+        # olhar o "exp" do access token, que na prática se renova sozinho.
+        if "/login" in (driver.current_url or ""):
+            msg = (
+                f"[{nome}] (detalhado) Cookies REALMENTE expirados: "
+                f"redirecionado para tela de login ({driver.current_url})."
+            )
+            logger.error(msg)
+            if not casa4_ja_alertou_cookies_mortos(cookie_path):
+                enviar_whatsapp_alerta_cookies_expirados(nome, cfg.get("responsavel", ""))
+                casa4_marcar_alertou_cookies_mortos(cookie_path)
+            else:
+                logger.info(
+                    f"[{nome}] (detalhado) Já alertado sobre esses cookies, não reenviando."
+                )
+            status_antigo = obter_status_anterior(nome)
+            return {"status_geral": status_antigo or "ERRO", "placas": []}
 
         wait = WebDriverWait(driver, 30)
 
@@ -745,11 +966,31 @@ def checar_ufv_casa4_detalhado(cfg: dict) -> dict:
                 status_geral = "ERRO"
 
     except Exception as e:
-        msg = f"[{nome}] (detalhado) ERRO: {e}"
+        msg = f"[{nome}] (detalhado) ERRO: {type(e).__name__}: {e}"
         logger.error(msg)
         status_geral = "ERRO"
+
+        if driver is not None:
+            debug_dir = os.path.join(os.path.dirname(__file__), "..", "debug")
+            os.makedirs(debug_dir, exist_ok=True)
+            try:
+                driver.save_screenshot(f"{debug_dir}/{nome}_detalhado_erro.png")
+            except Exception as e_shot:
+                logger.warning(
+                    f"[{nome}] (detalhado) Não foi possível salvar screenshot de erro: {e_shot}"
+                )
+            try:
+                with open(
+                    f"{debug_dir}/{nome}_detalhado_erro.html", "w", encoding="utf-8"
+                ) as f:
+                    f.write(driver.page_source)
+            except Exception as e_html:
+                logger.warning(
+                    f"[{nome}] (detalhado) Não foi possível salvar HTML de erro: {e_html}"
+                )
     finally:
-        driver.quit()
+        if driver is not None:
+            driver.quit()
 
     return {"status_geral": status_geral, "placas": placas}
 
@@ -757,7 +998,16 @@ def checar_ufv_casa4_detalhado(cfg: dict) -> dict:
 
 def verificar_expiracao_cookies(cookie_file: str, dias_aviso: int = 5) -> dict:
     """
-    Verifica se cookies estão próximos de expirar.
+    Verifica se os cookies estão próximos de expirar de vez.
+
+    O cookie jar do Solarman traz um par de tokens (access token de vida
+    curta + refresh token de vida longa). Na prática, a sessão se renova
+    sozinha usando o refresh token bem depois do access token vencer (ver
+    checar_ufv_casa4_detalhado, que detecta falha REAL de login pelo
+    redirect para /login). Por isso aqui usamos o EXP MAIS DISTANTE entre
+    todos os JWTs do jar (o refresh token) — é o que realmente indica
+    quando essa geração de cookies vai parar de funcionar.
+
     Retorna: {"expira_em_dias": X, "precisa_renovar": True/False}
     """
     import pickle
@@ -775,6 +1025,7 @@ def verificar_expiracao_cookies(cookie_file: str, dias_aviso: int = 5) -> dict:
         with open(cookie_path, "rb") as f:
             cookies = pickle.load(f)
 
+        maior_exp_date = None
         for cookie in cookies:
             if "value" in cookie and cookie["value"].startswith("eyJ"):
                 try:
@@ -784,23 +1035,25 @@ def verificar_expiracao_cookies(cookie_file: str, dias_aviso: int = 5) -> dict:
                     payload = json.loads(payload_json)
 
                     if "exp" in payload:
-                        exp_timestamp = payload["exp"]
-                        exp_date = datetime.fromtimestamp(exp_timestamp)
-                        agora = datetime.now()
-                        dias_restantes = (exp_date - agora).days
-
-                        return {
-                            "expira_em_dias": dias_restantes,
-                            "expira_em": exp_date.strftime("%d/%m/%Y %H:%M"),
-                            "precisa_renovar": dias_restantes <= dias_aviso,
-                        }
+                        exp_date = datetime.fromtimestamp(payload["exp"])
+                        if maior_exp_date is None or exp_date > maior_exp_date:
+                            maior_exp_date = exp_date
                 except Exception:
                     continue
 
+        if maior_exp_date is None:
+            return {
+                "expira_em_dias": -1,
+                "precisa_renovar": False,
+                "erro": "Sem JWT nos cookies",
+            }
+
+        agora = datetime.now()
+        dias_restantes = (maior_exp_date - agora).days
         return {
-            "expira_em_dias": -1,
-            "precisa_renovar": False,
-            "erro": "Sem JWT nos cookies",
+            "expira_em_dias": dias_restantes,
+            "expira_em": maior_exp_date.strftime("%d/%m/%Y %H:%M"),
+            "precisa_renovar": dias_restantes <= dias_aviso,
         }
 
     except Exception as e:
@@ -808,146 +1061,144 @@ def verificar_expiracao_cookies(cookie_file: str, dias_aviso: int = 5) -> dict:
 
 
 def main():
-    logger.info("=== Iniciando coleta de status das usinas ===")
+    # Lock: se já existe uma execução em andamento (ex.: travada no
+    # Selenium), aborta em vez de deixar o cron empilhar processos
+    # Chrome concorrentes e esgotar a memória do servidor.
+    lock_fp = open(LOCK_PATH, "w")
+    try:
+        fcntl.flock(lock_fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        logger.warning(
+            "Já existe uma execução do coletor em andamento (lock ocupado). "
+            "Abortando esta execução para evitar processos concorrentes."
+        )
+        lock_fp.close()
+        return
 
-    cookies_verificados = set()
-
-    # 1) Avisos de expiração de cookies
-    for cfg in USINAS:
-        if cfg.get("usa_cookies") and cfg["cookie_file"] not in cookies_verificados:
-            cookies_verificados.add(cfg["cookie_file"])
-            info = verificar_expiracao_cookies(cfg["cookie_file"])
-
-            if info.get("precisa_renovar"):
-                dias = info.get("expira_em_dias", 0)
-                if dias > 0:
-                    msg = (
-                        f"AVISO: Cookies de {cfg['nome']} expiram em {dias} dias "
-                        f"({info.get('expira_em')}). Renove antes para evitar falhas!"
-                    )
-                else:
-                    msg = (
-                        f"URGENTE: Cookies de {cfg['nome']} "
-                        f"expiraram ou estão inválidos!"
-                    )
-                logger.warning(msg)
-
-    # 2) Coleta de status
-    def main():
+    try:
         logger.info("=== Iniciando coleta de status das usinas ===")
 
-    cookies_verificados = set()
+        cookies_verificados = set()
 
-    # 1) Avisos de expiração de cookies
-    for cfg in USINAS:
-        if cfg.get("usa_cookies") and cfg["cookie_file"] not in cookies_verificados:
-            cookies_verificados.add(cfg["cookie_file"])
-            info = verificar_expiracao_cookies(cfg["cookie_file"])
+        # 1) Avisos de expiração de cookies
+        for cfg in USINAS:
+            if cfg.get("usa_cookies") and cfg["cookie_file"] not in cookies_verificados:
+                cookies_verificados.add(cfg["cookie_file"])
+                info = verificar_expiracao_cookies(cfg["cookie_file"])
 
-            if info.get("precisa_renovar"):
-                dias = info.get("expira_em_dias", 0)
-                if dias > 0:
-                    msg = (
-                        f"AVISO: Cookies de {cfg['nome']} expiram em {dias} dias "
-                        f"({info.get('expira_em')}). Renove antes para evitar falhas!"
-                    )
+                if info.get("precisa_renovar"):
+                    dias = info.get("expira_em_dias", 0)
+                    if dias > 0:
+                        msg = (
+                            f"AVISO: Cookies de {cfg['nome']} expiram em {dias} dias "
+                            f"({info.get('expira_em')}). Renove antes para evitar falhas!"
+                        )
+                    else:
+                        msg = (
+                            f"URGENTE: Cookies de {cfg['nome']} "
+                            f"expiraram ou estão inválidos!"
+                        )
+                    logger.warning(msg)
+
+        # 2) Coleta de status
+        for cfg in USINAS:
+            nome = cfg["nome"]
+            responsavel = cfg.get("responsavel", "")
+            logger.info(f"-> Checando {nome} ...")
+
+            try:
+                # CASO ESPECIAL: UFV CASA 4 com detalhe por placa
+                if nome == "UFV CASA 4":
+                    info = checar_com_timeout(checar_ufv_casa4_detalhado, cfg)
+                    status_geral = info["status_geral"]
+                    placas = info["placas"]
+                    origem = "solarman_detalhado"
+
+                    # status geral da usina (tabela usinas_status)
+                    status_antigo_geral = obter_status_anterior(nome)
+                    salvar_status(nome, status_geral)
+                    logger.info(f"{nome}: {status_geral} (antes: {status_antigo_geral})")
+
+                    if status_geral != status_antigo_geral:
+                        salvar_status_historico(
+                            nome_usina=nome,
+                            status=status_geral,
+                            origem=origem,
+                            mensagem=None,
+                        )
+
+                    # salvar por placa (tabela placas_status)
+                    for p in placas:
+                        cod = p["codigo"]
+                        st = p["status"]
+                        salvar_status_placa(nome, cod, st)
+                        logger.info(f"{nome} - {cod}: {st}")
+
+                        # histórico por placa (mantendo sua tabela de histórico atual)
+                        salvar_status_historico(
+                            nome_usina=nome,
+                            status=st,
+                            origem=origem,
+                            mensagem=f"Placa {cod}",
+                        )
+
+                    # alerta geral (mantém regra atual)
+                    if (
+                        status_geral in ("OFFLINE", "ERRO")
+                        and status_geral != status_antigo_geral
+                    ):
+                        msg = (
+                            f"[ALERTA] {nome} em estado crítico: "
+                            f"{status_antigo_geral} -> {status_geral}. Enviando WhatsApp..."
+                        )
+                        logger.warning(msg)
+                        enviar_whatsapp_alerta(
+                            nome, status_geral, status_antigo_geral, responsavel
+                        )
+
+                    continue  # vai para a próxima usina
+
+                # DEMAIS USINAS: fluxo antigo
+                if cfg.get("tipo") == "growatt_api":
+                    status_novo = checar_com_timeout(checar_usina_growatt_api, cfg)
+                    origem = "growatt_api"
+                elif cfg.get("usa_cookies"):
+                    status_novo = checar_com_timeout(checar_usina_cookies, cfg)
+                    origem = "cookies"
                 else:
-                    msg = (
-                        f"URGENTE: Cookies de {cfg['nome']} "
-                        f"expiraram ou estão inválidos!"
-                    )
-                logger.warning(msg)
+                    status_novo = checar_com_timeout(checar_usina, cfg)
+                    origem = "selenium"
+            except VerificacaoTimeoutError:
+                # já logado em checar_com_timeout; mantém o último status
+                # conhecido em vez de travar o ciclo inteiro
+                status_novo = obter_status_anterior(nome) or "ERRO"
+                origem = "timeout"
 
-    # 2) Coleta de status
-    for cfg in USINAS:
-        nome = cfg["nome"]
-        responsavel = cfg.get("responsavel", "")
-        logger.info(f"-> Checando {nome} ...")
+            status_antigo = obter_status_anterior(nome)
 
-        # CASO ESPECIAL: UFV CASA 4 com detalhe por placa
-        if nome == "UFV CASA 4":
-            info = checar_ufv_casa4_detalhado(cfg)
-            status_geral = info["status_geral"]
-            placas = info["placas"]
-            origem = "solarman_detalhado"
+            salvar_status(nome, status_novo)
+            logger.info(f"{nome}: {status_novo} (antes: {status_antigo})")
 
-            # status geral da usina (tabela usinas_status)
-            status_antigo_geral = obter_status_anterior(nome)
-            salvar_status(nome, status_geral)
-            logger.info(f"{nome}: {status_geral} (antes: {status_antigo_geral})")
-
-            if status_geral != status_antigo_geral:
+            # Se mudou de status, registra no histórico
+            if status_novo != status_antigo:
                 salvar_status_historico(
                     nome_usina=nome,
-                    status=status_geral,
+                    status=status_novo,
                     origem=origem,
                     mensagem=None,
                 )
 
-            # salvar por placa (tabela placas_status)
-            for p in placas:
-                cod = p["codigo"]
-                st = p["status"]
-                salvar_status_placa(nome, cod, st)
-                logger.info(f"{nome} - {cod}: {st}")
-
-                # histórico por placa (mantendo sua tabela de histórico atual)
-                salvar_status_historico(
-                    nome_usina=nome,
-                    status=st,
-                    origem=origem,
-                    mensagem=f"Placa {cod}",
-                )
-
-            # alerta geral (mantém regra atual)
-            if (
-                status_geral in ("OFFLINE", "ERRO")
-                and status_geral != status_antigo_geral
-            ):
+            # Alerta só quando entra em crítico
+            if status_novo in ("OFFLINE", "ERRO") and status_novo != status_antigo:
                 msg = (
                     f"[ALERTA] {nome} em estado crítico: "
-                    f"{status_antigo_geral} -> {status_geral}. Enviando WhatsApp..."
+                    f"{status_antigo} -> {status_novo}. Enviando WhatsApp..."
                 )
                 logger.warning(msg)
-                enviar_whatsapp_alerta(
-                    nome, status_geral, status_antigo_geral, responsavel
-                )
-
-            continue  # vai para a próxima usina
-
-        # DEMAIS USINAS: fluxo antigo
-        if cfg.get("tipo") == "growatt_api":
-            status_novo = checar_usina_growatt_api(cfg)
-            origem = "growatt_api"
-        elif cfg.get("usa_cookies"):
-            status_novo = checar_usina_cookies(cfg)
-            origem = "cookies"
-        else:
-            status_novo = checar_usina(cfg)
-            origem = "selenium"
-
-        status_antigo = obter_status_anterior(nome)
-
-        salvar_status(nome, status_novo)
-        logger.info(f"{nome}: {status_novo} (antes: {status_antigo})")
-
-        # Se mudou de status, registra no histórico
-        if status_novo != status_antigo:
-            salvar_status_historico(
-                nome_usina=nome,
-                status=status_novo,
-                origem=origem,
-                mensagem=None,
-            )
-
-        # Alerta só quando entra em crítico
-        if status_novo in ("OFFLINE", "ERRO") and status_novo != status_antigo:
-            msg = (
-                f"[ALERTA] {nome} em estado crítico: "
-                f"{status_antigo} -> {status_novo}. Enviando WhatsApp..."
-            )
-            logger.warning(msg)
-            enviar_whatsapp_alerta(nome, status_novo, status_antigo, responsavel)
+                enviar_whatsapp_alerta(nome, status_novo, status_antigo, responsavel)
+    finally:
+        fcntl.flock(lock_fp, fcntl.LOCK_UN)
+        lock_fp.close()
 
 
 if __name__ == "__main__":
