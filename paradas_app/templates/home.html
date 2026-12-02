@@ -364,6 +364,8 @@
                         datalabels: {
                             display: ctx => ctx.dataset.data[ctx.dataIndex] / total >= 0.06,
                             color: '#fff', font: { weight: '700' },
+                            // contorno escuro: % legível sobre qualquer fatia (V4)
+                            textStrokeColor: 'rgba(8, 15, 30, 0.75)', textStrokeWidth: 3,
                             formatter: v => Math.round(v / total * 100) + '%'
                         }
                     }

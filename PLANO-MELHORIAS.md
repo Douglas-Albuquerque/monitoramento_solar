@@ -144,7 +144,9 @@ nenhum valor novo de cor é introduzido, só transparências e sombras derivadas
 - [x] V2 dashboard público: faixa-resumo, tempo no status, aviso de coleta atrasada, atualização parcial, modo TV
 - [x] V3 sistema de paradas: KPIs com variação, gráficos no tema (paleta validada para daltonismo),
       estados vazios, selos de duração, reincidência destacada, login com mostrar senha
-- [ ] V4 acabamento (contraste AA, revisão em todas as resoluções)
+- [x] V4 acabamento: texto fraco 0.55→0.7, botões verdes com texto azul-escuro (5:1–7:1),
+      véu escuro nos cards online/offline do painel, foco de teclado visível em botões/campos/KPIs,
+      % do donut com contorno, revisão em 360/768/1366/1080p (corrigida rolagem lateral em /paradas no celular)
 
 ### Ordem sugerida
 

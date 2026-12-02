@@ -22,7 +22,7 @@
     /* Texto */
     --texto: #f8f9fa;
     --texto-suave: rgba(248, 249, 250, 0.72);
-    --texto-fraco: rgba(248, 249, 250, 0.55);
+    --texto-fraco: rgba(248, 249, 250, 0.7); /* V4: 0.55 ficava abaixo de 4.5:1 */
 
     /* Superfícies */
     --superficie: rgba(0, 0, 0, 0.65);
@@ -176,7 +176,8 @@ body {
     background-image: var(--grad-verde);
     border: none;
     font-weight: 600;
-    color: #fff;
+    /* V4: texto azul-escuro no verde dá 5:1 a 7:1; o branco ficava em 2:1 a 3:1 */
+    color: var(--azul-900);
     padding: 0.45rem 1.25rem;
     font-size: 0.95rem;
     border-radius: var(--raio-sm);
@@ -188,7 +189,7 @@ body {
 
 .btn-grad:hover,
 .btn-grad:focus-visible {
-    color: #fff;
+    color: var(--azul-900);
     filter: brightness(1.1);
 }
 
@@ -289,6 +290,30 @@ body {
 :focus-visible {
     outline: 2px solid var(--verde-400);
     outline-offset: 2px;
+}
+
+/* botões e campos: foco por teclado bem visível (o anel padrão do Bootstrap some no escuro) */
+.btn:focus-visible,
+.form-control:focus-visible,
+.form-select:focus-visible,
+.btn-close:focus-visible {
+    outline: 2px solid var(--verde-400);
+    outline-offset: 2px;
+    box-shadow: none;
+}
+
+/* KPIs inteiros são clicáveis via stretched-link: o foco aparece no card */
+.card-kpi:has(.stretched-link:focus-visible) {
+    outline: 2px solid var(--verde-400);
+    outline-offset: 2px;
+}
+
+.stretched-link:focus-visible {
+    outline: none;
+}
+
+.btn-grad:disabled {
+    color: var(--azul-900);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -439,6 +464,9 @@ body {
 
 /* Tabelas: cabeçalho fixo dentro de uma área com rolagem própria */
 .tabela-rolavel {
+    /* contém o <select> oculto do Select2 (position: absolute), que senão
+       alargava a página inteira no celular */
+    position: relative;
     max-height: 70vh;
     overflow: auto;
     border-radius: var(--raio-sm);

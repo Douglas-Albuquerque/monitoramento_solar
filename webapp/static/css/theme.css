@@ -19,7 +19,7 @@
 
     --texto: #f8f9fa;
     --texto-suave: rgba(248, 249, 250, 0.75);
-    --texto-fraco: rgba(248, 249, 250, 0.55);
+    --texto-fraco: rgba(248, 249, 250, 0.7); /* V4: 0.55 ficava abaixo de 4.5:1 */
 
     --superficie: rgba(0, 0, 0, 0.35);
     --borda-sutil: rgba(255, 255, 255, 0.10);
@@ -28,6 +28,8 @@
     --grad-fundo: radial-gradient(circle at center, var(--azul-500) 0%, var(--azul-700) 50%, var(--azul-900) 100%);
     --grad-online: linear-gradient(135deg, var(--verde-500), var(--verde-400));
     --grad-offline: linear-gradient(135deg, var(--vermelho-500), var(--laranja-500));
+    /* V4: véu escuro sobre o status para o texto branco ter contraste (mesmas cores, só mais fundas) */
+    --veu-contraste: linear-gradient(135deg, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.32));
     --grad-erro: linear-gradient(135deg, var(--cinza-500), var(--cinza-800));
 
     --raio-card: 20px;
@@ -179,7 +181,7 @@ body {
 }
 
 .chip-resumo.is-zero {
-    opacity: 0.55;
+    opacity: 0.7;
 }
 
 .resumo__coleta {
@@ -213,6 +215,7 @@ body {
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: var(--raio-card);
     color: #fff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
     box-shadow: var(--sombra-card);
     overflow: hidden;
     isolation: isolate;
@@ -225,7 +228,7 @@ body {
     position: absolute;
     inset: 0;
     z-index: -1;
-    background: radial-gradient(circle at 100% 0%, rgba(255, 255, 255, 0.22), transparent 55%);
+    background: radial-gradient(circle at 100% 0%, rgba(255, 255, 255, 0.12), transparent 55%);
     pointer-events: none;
 }
 
@@ -235,11 +238,11 @@ body {
 }
 
 .online {
-    background: var(--grad-online);
+    background: var(--veu-contraste), var(--grad-online);
 }
 
 .offline {
-    background: var(--grad-offline);
+    background: var(--veu-contraste), var(--grad-offline);
 }
 
 .erro {
@@ -261,7 +264,7 @@ body {
 }
 
 .card-usina__local {
-    color: rgba(255, 255, 255, 0.9);
+    color: #fff;
     text-decoration: none;
     display: inline-flex;
     align-items: center;
@@ -340,7 +343,7 @@ a.card-usina__local:hover {
 
 .card-usina__tempo-rotulo {
     font-size: 0.85rem;
-    color: rgba(255, 255, 255, 0.85);
+    color: rgba(255, 255, 255, 0.95);
 }
 
 .card-usina__rodape {
@@ -350,7 +353,7 @@ a.card-usina__local:hover {
     padding-top: 12px;
     border-top: 1px solid rgba(255, 255, 255, 0.2);
     font-size: 0.82rem;
-    color: rgba(255, 255, 255, 0.88);
+    color: #fff;
 }
 
 .btn-monitor-link {
@@ -396,7 +399,7 @@ a.card-usina__local:hover {
 
 .placas__titulo span {
     font-weight: 500;
-    color: rgba(255, 255, 255, 0.85);
+    color: rgba(255, 255, 255, 0.95);
 }
 
 .placas__grade {
@@ -412,8 +415,8 @@ a.card-usina__local:hover {
     padding: 5px 8px;
     border-radius: 8px;
     font-size: 0.8rem;
-    background: rgba(255, 255, 255, 0.18);
-    border: 1px solid transparent;
+    background: rgba(0, 0, 0, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.22);
 }
 
 /* ícone com fundo branco circular: o ✓/✗ vazado aparece branco dentro do
@@ -599,6 +602,7 @@ a.card-usina__local:hover {
 :focus-visible {
     outline: 2px solid #fff;
     outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(18, 36, 64, 0.85);
 }
 
 @media (prefers-reduced-motion: reduce) {
