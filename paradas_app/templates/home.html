@@ -12,30 +12,57 @@
 {% endblock %}
 
 {% block content %}
-<!-- filtro de período -->
+<!-- filtros: usina + período -->
 <div class="card-filtro mb-4">
     <form class="row g-2 align-items-end" method="get" action="{{ url_for('home') }}">
-        <div class="col-12 col-sm-4 col-md-3">
+        <div class="col-12 col-md-4 col-lg-3">
+            <label for="usina" class="form-label mb-1">Usina</label>
+            <select class="form-select form-select-sm" id="usina" name="usina">
+                <option value="">Todas as usinas</option>
+                {% for base, placas in opcoes_usina.items() %}
+                {% if placas %}
+                <optgroup label="{{ base }}">
+                    <option value="{{ base }}" {% if usina_sel == base %}selected{% endif %}>{{ base }} (usina + todas as placas)</option>
+                    {% for nome in placas %}
+                    <option value="{{ nome }}" {% if usina_sel == nome %}selected{% endif %}>Placa {{ nome.split(' - ', 1)[1] }}</option>
+                    {% endfor %}
+                </optgroup>
+                {% else %}
+                <option value="{{ base }}" {% if usina_sel == base %}selected{% endif %}>{{ base }}</option>
+                {% endif %}
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="col-6 col-md-4 col-lg-2">
             <label for="data_inicio" class="form-label mb-1">Data início</label>
             <input type="date" class="form-control form-control-sm" id="data_inicio" name="data_inicio"
                    value="{{ data_inicio_str }}">
         </div>
 
-        <div class="col-12 col-sm-4 col-md-3">
+        <div class="col-6 col-md-4 col-lg-2">
             <label for="data_fim" class="form-label mb-1">Data fim</label>
             <input type="date" class="form-control form-control-sm" id="data_fim" name="data_fim"
                    value="{{ data_fim_str }}">
         </div>
 
-        <div class="col-12 col-sm-3 col-md-2">
-            <button type="submit" class="btn btn-grad btn-sm w-100">
+        <div class="col-12 col-md-4 col-lg-2 d-flex gap-2">
+            <button type="submit" class="btn btn-grad btn-sm flex-grow-1">
                 <i class="bi bi-funnel me-1" aria-hidden="true"></i>Filtrar
             </button>
+            {% if usina_sel %}
+            <a href="{{ url_for('home', data_inicio=data_inicio_str, data_fim=data_fim_str) }}"
+               class="btn btn-outline-light btn-sm" title="Limpar filtro de usina" aria-label="Limpar filtro de usina">
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </a>
+            {% endif %}
         </div>
 
-        <div class="col-12 col-md-4 text-md-end">
+        <div class="col-12 col-md-8 col-lg-3 text-lg-end">
             <small class="text-suave">
-                Período atual: {{ mes_referencia_str }}{% if ano_referencia %} {{ ano_referencia }}{% endif %}
+                Período: {{ mes_referencia_str }}{% if ano_referencia %} {{ ano_referencia }}{% endif %}
+                {% if usina_sel %}<br><i class="bi bi-funnel-fill" aria-hidden="true"></i>
+                <strong class="text-white">{{ usina_sel }}</strong>{% endif %}
             </small>
         </div>
     </form>
@@ -86,7 +113,7 @@
                 <div class="d-flex align-items-baseline gap-2 flex-wrap">
                     <h2 class="mb-1 kpi-numero">{{ '%.1f' | format(horas_paradas_mes | float) }}</h2>{{ variacao(variacao_horas) }}
                 </div>
-                <div class="kpi-sub">horas somadas no período</div>
+                <div class="kpi-sub">só no horário de sol ({{ janela_sol }})</div>
             </div>
             <a href="{{ url_for('relatorio_mensal') }}" class="stretched-link" aria-label="Abrir relatório mensal"></a>
         </div>
@@ -96,7 +123,8 @@
         <div class="card card-kpi h-100">
             <div class="card-body">
                 <div class="kpi-label mb-1"><i class="bi bi-lightning-charge" aria-hidden="true"></i>Usina com mais paradas</div>
-                <h2 class="mb-1" style="font-size: 1.35rem;">{{ usina_top_nome or '—' }}</h2>
+                {% from "_macros.html" import nome_usina %}
+                <h2 class="mb-1" style="font-size: 1.35rem;">{% if usina_top_nome %}{{ nome_usina(usina_top_nome) }}{% else %}—{% endif %}</h2>
                 <div class="kpi-sub">
                     {% if usina_top_qtd is not none %}{{ usina_top_qtd }} paradas no período{% else %}Sem dados no período{% endif %}
                 </div>

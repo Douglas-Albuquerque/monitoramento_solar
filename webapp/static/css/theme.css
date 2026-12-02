@@ -416,12 +416,18 @@ a.card-usina__local:hover {
     border: 1px solid transparent;
 }
 
+/* ícone com fundo branco circular: o ✓/✗ vazado aparece branco dentro do
+   círculo colorido, legível tanto no card verde quanto no vermelho/laranja */
 .placa-chip .bi {
-    font-size: 0.9rem;
+    font-size: 1rem;
+    line-height: 1;
+    background: #fff;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
 }
 
 .placa-chip.is-online .bi {
-    color: #b9f6ca;
+    color: #16a34a; /* verde intenso */
 }
 
 .placa-chip.is-offline {
@@ -431,7 +437,7 @@ a.card-usina__local:hover {
 }
 
 .placa-chip.is-offline .bi {
-    color: #ffd7d2;
+    color: #dc2626; /* vermelho forte */
 }
 
 .placa-chip.is-erro {
@@ -440,7 +446,9 @@ a.card-usina__local:hover {
 }
 
 .placa-chip.is-erro .bi {
-    color: #ffe08a;
+    color: #d97706; /* âmbar forte */
+    background: transparent;
+    box-shadow: none;
 }
 
 /* --------------------------------------------------------------------------

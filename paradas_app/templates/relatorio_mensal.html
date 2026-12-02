@@ -36,6 +36,7 @@
         </form>
         <p class="mt-2 mb-0 text-suave small">
             Janela analisada: {{ inicio_mes.strftime("%d/%m/%Y") }} até {{ fim_mes.strftime("%d/%m/%Y") }}.
+            Durações contam só o horário de sol ({{ janela_sol }}); desligamento noturno não é parada.
         </p>
     </div>
 </div>
@@ -120,7 +121,10 @@
                         <td>{{ nome_usina(p.nome_usina) }}</td>
                         <td class="text-nowrap">{{ p.inicio.strftime("%d/%m/%Y %H:%M") }}</td>
                         <td class="text-nowrap">{{ p.fim.strftime("%d/%m/%Y %H:%M") }}</td>
-                        <td class="text-center">{{ badge_duracao(((p.fim - p.inicio).total_seconds() // 60) | int) }}</td>
+                        <td class="text-center">
+                            {% if p.minutos_sol > 0 %}{{ badge_duracao(p.minutos_sol) }}
+                            {% else %}<span class="badge-duracao curta opacity-75" title="Parada inteira fora de {{ janela_sol }}: não entra nos totais">fora do sol</span>{% endif %}
+                        </td>
                         <td>{{ p.motivo }}</td>
                         <td>{{ p.observacao or "" }}</td>
                         <td>

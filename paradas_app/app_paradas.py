@@ -230,24 +230,57 @@ def get_db_connection():
     )
 
 
-def recortar_para_horario_sol(inicio, fim):
+# Janela de sol: horário em que as usinas deveriam estar gerando. Os inversores
+# desligam sozinhos ao entardecer (~17:45) e religam ao amanhecer (~05:15); fora
+# desta janela estar OFFLINE é o comportamento normal e NÃO é parada.
+SOL_INICIO = time(6, 0)
+SOL_FIM = time(17, 30)
+JANELA_SOL_TXT = f"{SOL_INICIO:%H:%M}–{SOL_FIM:%H:%M}"
+
+
+def recortes_sol(inicio, fim):
     """
-    Recorta o intervalo [inicio, fim] para dentro da janela de sol (06:00–18:00).
-    Se não houver interseção, retorna None.
+    Pedaços de [inicio, fim] que caem dentro da janela de sol, DIA A DIA.
+
+    Antes o recorte usava a janela do dia do início e a do dia do fim, então uma
+    parada 17:46 -> 05:15 do dia seguinte era contada inteira (a noite toda).
+    Ex.: 01/11 14:00 -> 03/11 08:00 vira
+         [01/11 14:00–17:30, 02/11 06:00–17:30, 03/11 06:00–08:00].
     """
-    inicio_sol = inicio.replace(hour=6, minute=0, second=0, microsecond=0)
-    fim_sol = fim.replace(hour=18, minute=0, second=0, microsecond=0)
+    if not inicio or not fim or fim <= inicio:
+        return []
+    pedacos = []
+    dia = inicio.date()
+    while dia <= fim.date():
+        a = max(inicio, datetime.combine(dia, SOL_INICIO))
+        b = min(fim, datetime.combine(dia, SOL_FIM))
+        if b > a:
+            pedacos.append((a, b))
+        dia += timedelta(days=1)
+    return pedacos
 
-    inicio_aj = max(inicio, inicio_sol)
-    fim_aj = min(fim, fim_sol)
 
-    if fim_aj <= inicio_aj:
-        return None
+def minutos_sol(inicio, fim):
+    """Minutos de [inicio, fim] dentro da janela de sol (a duração 'real' da parada)."""
+    return round(sum((b - a).total_seconds() for a, b in recortes_sol(inicio, fim)) / 60)
 
-    return {
-        "inicio": inicio_aj,
-        "fim": fim_aj,
-    }
+
+def agregar_paradas(rows, chave):
+    """
+    Agrupa paradas (dicts com inicio/fim) pela função `chave`, contando só o que
+    cai no horário de sol. Paradas sem nenhum minuto de sol (desligamento
+    noturno) ficam de fora da contagem.
+    Retorna {chave: {"qtde_paradas": n, "minutos_total": m}}.
+    """
+    grupos = {}
+    for r in rows:
+        m = minutos_sol(r["inicio"], r["fim"])
+        if m <= 0:
+            continue
+        g = grupos.setdefault(chave(r), {"qtde_paradas": 0, "minutos_total": 0})
+        g["qtde_paradas"] += 1
+        g["minutos_total"] += m
+    return grupos
 
 
 def _carregar_paradas_existentes(cur, nome_usina, data_inicio, data_fim, por_placa):
@@ -371,14 +404,12 @@ def obter_intervalos_parada(nome_usina, data_inicio, data_fim, conn=None):
     for nome_parada, eventos in grupos.items():
         eventos.sort(key=lambda e: e[1])
         for inicio, fim in _intervalos_brutos(eventos):
-            aj = recortar_para_horario_sol(inicio, fim)
-            if aj is None:
-                continue
-            if _ja_registrado(existentes, nome_parada, aj["inicio"], aj["fim"]):
-                continue
-            intervalos.append(
-                {"nome_usina": nome_parada, "inicio": aj["inicio"], "fim": aj["fim"]}
-            )
+            # uma queda que atravessa a noite/dias vira uma sugestão por dia,
+            # só com o trecho dentro do horário de sol
+            for a, b in recortes_sol(inicio, fim):
+                if _ja_registrado(existentes, nome_parada, a, b):
+                    continue
+                intervalos.append({"nome_usina": nome_parada, "inicio": a, "fim": b})
 
     return intervalos
 
@@ -458,25 +489,6 @@ def relatorio_mensal():
         where_usina = "AND p.nome_usina = %s"
         params.append(usina_sel)
 
-    # RESUMO por usina/motivo
-    cur.execute(
-        f"""
-        SELECT
-          p.nome_usina,
-          m.descricao AS motivo,
-          SUM(TIMESTAMPDIFF(MINUTE, p.inicio, p.fim)) AS minutos_total,
-          COUNT(*) AS qtde_paradas
-        FROM paradas_usinas p
-        JOIN motivos_parada m ON m.id = p.motivo_id
-        WHERE p.inicio BETWEEN %s AND %s
-          {where_usina}
-        GROUP BY p.nome_usina, m.descricao
-        ORDER BY p.nome_usina, minutos_total DESC
-        """,
-        params,
-    )
-    linhas = cur.fetchall()
-
     # DETALHES por parada (para edição)
     cur.execute(
         f"""
@@ -497,6 +509,17 @@ def relatorio_mensal():
         params,
     )
     paradas_detalhe = cur.fetchall()
+    for pd in paradas_detalhe:
+        pd["minutos_sol"] = minutos_sol(pd["inicio"], pd["fim"])
+
+    # RESUMO por usina/motivo, contando só o horário de sol (ver recortes_sol)
+    agregado = agregar_paradas(
+        paradas_detalhe, lambda r: (r["nome_usina"], r["motivo"])
+    )
+    linhas = [
+        {"nome_usina": u, "motivo": m, **v} for (u, m), v in agregado.items()
+    ]
+    linhas.sort(key=lambda l: (l["nome_usina"], -l["minutos_total"]))
 
     cur.close()
     conn.close()
@@ -513,6 +536,7 @@ def relatorio_mensal():
         inicio_mes=data_inicio,
         fim_mes=data_fim,
         motivos_todos=motivos,
+        janela_sol=JANELA_SOL_TXT,
     )
 
 
@@ -596,26 +620,27 @@ def relatorio_reincidencia():
         where_usina = "AND p.nome_usina = %s"
         params.append(usina_sel)
 
-    # agrupa por motivo (e usina) contando quantas paradas em 3 meses
+    # agrupa por motivo (e usina) contando quantas paradas em 3 meses,
+    # só com o trecho dentro do horário de sol (ver recortes_sol)
     cur.execute(
         f"""
-        SELECT
-            p.nome_usina,
-            m.descricao AS motivo,
-            COUNT(*) AS qtde_paradas,
-            SUM(TIMESTAMPDIFF(MINUTE, p.inicio, p.fim)) AS minutos_total
+        SELECT p.nome_usina, m.descricao AS motivo, p.inicio, p.fim
         FROM paradas_usinas p
         JOIN motivos_parada m ON m.id = p.motivo_id
         WHERE p.inicio BETWEEN %s AND %s
           {where_usina}
-        GROUP BY p.nome_usina, m.descricao
-        ORDER BY qtde_paradas DESC, minutos_total DESC
         """,
         params,
     )
-    linhas = cur.fetchall()
+    rows = cur.fetchall()
     cur.close()
     conn.close()
+
+    agregado = agregar_paradas(rows, lambda r: (r["nome_usina"], r["motivo"]))
+    linhas = [
+        {"nome_usina": u, "motivo": m, **v} for (u, m), v in agregado.items()
+    ]
+    linhas.sort(key=lambda l: (-l["qtde_paradas"], -l["minutos_total"]))
 
     return render_template(
         "relatorio_reincidencia.html",
@@ -627,6 +652,7 @@ def relatorio_reincidencia():
         inicio_mes=inicio_mes,
         fim_mes=fim_mes,
         linhas=linhas,
+        janela_sol=JANELA_SOL_TXT,
     )
 
 
@@ -643,6 +669,30 @@ def logout():
 def home():
     conn = get_db_connection()
     cur = conn.cursor(dictionary=True)
+
+    # Filtro de usina (opcional). "UFV CASA 4" pega a usina inteira e todas as
+    # placas ("UFV CASA 4 - <placa>"); uma placa específica pega só ela.
+    usina_sel = (request.args.get("usina") or "").strip()
+    if usina_sel:
+        padrao_placas = (
+            usina_sel.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            + " - %"
+        )
+        F = " AND (nome_usina = %s OR nome_usina LIKE %s)"
+        FP = " AND (p.nome_usina = %s OR p.nome_usina LIKE %s)"
+        FPARAMS = (usina_sel, padrao_placas)
+    else:
+        F = FP = ""
+        FPARAMS = ()
+
+    # opções do filtro: usinas e, abaixo de cada uma, suas placas
+    cur.execute("SELECT DISTINCT nome_usina FROM paradas_usinas ORDER BY nome_usina")
+    opcoes_usina = {}
+    for r in cur.fetchall():
+        base, _, placa = r["nome_usina"].partition(" - ")
+        opcoes_usina.setdefault(base, [])
+        if placa:
+            opcoes_usina[base].append(r["nome_usina"])
 
     # Filtros de data (opcionais)
     data_inicio_str = request.args.get("data_inicio")
@@ -672,131 +722,75 @@ def home():
     else:
         data_fim = datetime.combine(data_fim, datetime.max.time())
 
-    # total de paradas hoje (mantém lógica, independente do filtro)
-    cur.execute(
-        """
-        SELECT COUNT(*) AS total
-        FROM paradas_usinas
-        WHERE inicio >= CURDATE() AND inicio < CURDATE() + INTERVAL 1 DAY
-        """
+    # Uma única busca cobre: período filtrado, período anterior (variação %)
+    # e o dia de hoje. Todas as contas usam só o trecho de cada parada dentro do
+    # horário de sol (recortes_sol); desligamento noturno não conta como parada.
+    agora = datetime.now()
+    hoje_ini = datetime.combine(hoje, datetime.min.time())
+    hoje_fim = datetime.combine(hoje, datetime.max.time())
+    fim_efetivo = min(data_fim, agora)
+    duracao_periodo = (
+        fim_efetivo - data_inicio if fim_efetivo > data_inicio else None
     )
-    row = cur.fetchone()
-    total_paradas_hoje = row["total"] if row else 0
+    ant_inicio = data_inicio - duracao_periodo if duracao_periodo else data_inicio
 
-    # total de paradas e horas de parada no período filtrado
     cur.execute(
-        """
-        SELECT
-          COUNT(*) AS total_paradas,
-          SUM(TIMESTAMPDIFF(MINUTE, inicio, fim)) / 60 AS horas_paradas
-        FROM paradas_usinas
-        WHERE inicio BETWEEN %s AND %s
+        f"""
+        SELECT p.nome_usina, p.inicio, p.fim, m.descricao AS motivo
+        FROM paradas_usinas p
+        JOIN motivos_parada m ON m.id = p.motivo_id
+        WHERE p.inicio BETWEEN %s AND %s{FP}
         """,
-        (data_inicio, data_fim),
+        (min(ant_inicio, hoje_ini), max(data_fim, hoje_fim)) + FPARAMS,
     )
-    row = cur.fetchone() or {}
-    total_paradas_mes = row.get("total_paradas", 0) or 0
-    horas_paradas_mes = row.get("horas_paradas", 0) or 0
+    todas = cur.fetchall()
+    cur.close()
+    conn.close()
+
+    def total(rows):
+        g = agregar_paradas(rows, lambda r: 0).get(0)
+        return (g["qtde_paradas"], g["minutos_total"] / 60) if g else (0, 0.0)
+
+    no_periodo = [r for r in todas if data_inicio <= r["inicio"] <= data_fim]
+
+    total_paradas_hoje, _ = total(
+        [r for r in todas if hoje_ini <= r["inicio"] <= hoje_fim]
+    )
+    total_paradas_mes, horas_paradas_mes = total(no_periodo)
 
     # Variação % vs período anterior. Se o período ainda não terminou (ex.: mês
     # corrente), compara só o trecho já decorrido com o mesmo intervalo logo antes;
     # senão o dia 2 do mês apareceria como "-100%" frente ao mês anterior inteiro.
     variacao_paradas = variacao_horas = None
-    fim_efetivo = min(data_fim, datetime.now())
-    if fim_efetivo > data_inicio:
-        duracao_periodo = fim_efetivo - data_inicio
-        cur.execute(
-            """
-            SELECT
-              SUM(inicio BETWEEN %s AND %s) AS atual_qtd,
-              SUM(CASE WHEN inicio BETWEEN %s AND %s
-                       THEN TIMESTAMPDIFF(MINUTE, inicio, fim) END) / 60 AS atual_h,
-              SUM(inicio >= %s AND inicio < %s) AS ant_qtd,
-              SUM(CASE WHEN inicio >= %s AND inicio < %s
-                       THEN TIMESTAMPDIFF(MINUTE, inicio, fim) END) / 60 AS ant_h
-            FROM paradas_usinas
-            WHERE inicio >= %s AND inicio <= %s
-            """,
-            (
-                data_inicio, fim_efetivo,
-                data_inicio, fim_efetivo,
-                data_inicio - duracao_periodo, data_inicio,
-                data_inicio - duracao_periodo, data_inicio,
-                data_inicio - duracao_periodo, fim_efetivo,
-            ),
-        )
-        row = cur.fetchone() or {}
-        variacao_paradas = variacao_percentual(
-            float(row.get("atual_qtd") or 0), float(row.get("ant_qtd") or 0)
-        )
-        variacao_horas = variacao_percentual(
-            float(row.get("atual_h") or 0), float(row.get("ant_h") or 0)
-        )
+    if duracao_periodo:
+        at_qtd, at_h = total([r for r in todas if data_inicio <= r["inicio"] <= fim_efetivo])
+        an_qtd, an_h = total([r for r in todas if ant_inicio <= r["inicio"] < data_inicio])
+        variacao_paradas = variacao_percentual(at_qtd, an_qtd)
+        variacao_horas = variacao_percentual(at_h, an_h)
 
-    # usina com mais paradas no período filtrado
-    cur.execute(
-        """
-        SELECT nome_usina AS usina, COUNT(*) AS qtd
-        FROM paradas_usinas
-        WHERE inicio BETWEEN %s AND %s
-        GROUP BY nome_usina
-        ORDER BY qtd DESC
-        LIMIT 1
-        """,
-        (data_inicio, data_fim),
+    # usina com mais paradas, paradas por usina e por motivo (no período)
+    por_usina = sorted(
+        agregar_paradas(no_periodo, lambda r: r["nome_usina"]).items(),
+        key=lambda kv: (-kv[1]["qtde_paradas"], kv[0]),
     )
-    row = cur.fetchone()
-    usina_top_nome = row["usina"] if row else None
-    usina_top_qtd = row["qtd"] if row else None
-
-    # paradas por dia (dentro do período)
-    cur.execute(
-        """
-        SELECT DATE(inicio) AS dia, COUNT(*) AS qtde
-        FROM paradas_usinas
-        WHERE inicio BETWEEN %s AND %s
-        GROUP BY DATE(inicio)
-        ORDER BY dia
-        """,
-        (data_inicio, data_fim),
+    por_motivo = sorted(
+        agregar_paradas(no_periodo, lambda r: r["motivo"]).items(),
+        key=lambda kv: (-kv[1]["qtde_paradas"], kv[0]),
     )
-    rows = cur.fetchall()
-    dias_labels = [r["dia"].strftime("%d/%m") for r in rows]
-    dias_values = [r["qtde"] for r in rows]
+    usina_top_nome = por_usina[0][0] if por_usina else None
+    usina_top_qtd = por_usina[0][1]["qtde_paradas"] if por_usina else None
+    usinas_labels = [u for u, _ in por_usina]
+    usinas_values = [v["qtde_paradas"] for _, v in por_usina]
+    motivos_labels = [m for m, _ in por_motivo]
+    motivos_values = [v["qtde_paradas"] for _, v in por_motivo]
 
-    # paradas por motivo (no período)
-    cur.execute(
-        """
-        SELECT m.descricao AS motivo, COUNT(*) AS qtde
-        FROM paradas_usinas p
-        JOIN motivos_parada m ON m.id = p.motivo_id
-        WHERE p.inicio BETWEEN %s AND %s
-        GROUP BY m.descricao
-        ORDER BY qtde DESC
-        """,
-        (data_inicio, data_fim),
+    # paradas por dia: o dia do primeiro trecho de sol da parada
+    por_dia = agregar_paradas(
+        no_periodo, lambda r: recortes_sol(r["inicio"], r["fim"])[0][0].date()
     )
-    rows = cur.fetchall()
-    motivos_labels = [r["motivo"] for r in rows]
-    motivos_values = [r["qtde"] for r in rows]
-
-    # paradas por usina (no período)
-    cur.execute(
-        """
-        SELECT nome_usina AS usina, COUNT(*) AS qtde
-        FROM paradas_usinas
-        WHERE inicio BETWEEN %s AND %s
-        GROUP BY nome_usina
-        ORDER BY qtde DESC
-        """,
-        (data_inicio, data_fim),
-    )
-    rows = cur.fetchall()
-    usinas_labels = [r["usina"] for r in rows]
-    usinas_values = [r["qtde"] for r in rows]
-
-    cur.close()
-    conn.close()
+    dias = sorted(por_dia)
+    dias_labels = [d.strftime("%d/%m") for d in dias]
+    dias_values = [por_dia[d]["qtde_paradas"] for d in dias]
 
     # textos para o cabeçalho (período exibido)
     mes_ini = data_inicio.month
@@ -836,6 +830,7 @@ def home():
         total_paradas_hoje=total_paradas_hoje,
         total_paradas_mes=total_paradas_mes,
         horas_paradas_mes=horas_paradas_mes,
+        janela_sol=JANELA_SOL_TXT,
         variacao_paradas=variacao_paradas,
         variacao_horas=variacao_horas,
         usina_top_nome=usina_top_nome,
@@ -853,6 +848,8 @@ def home():
         data_inicio_str=data_inicio_str,
         data_fim_str=data_fim_str,
         dashboard_url=os.getenv("DASHBOARD_URL", "#"),
+        usina_sel=usina_sel,
+        opcoes_usina=opcoes_usina,
     )
 
 
