@@ -1,0 +1,30 @@
+{# Componentes reutilizados pelas páginas do sistema de paradas. #}
+
+{# Duração em selo colorido por gravidade: < 1h curta, < 4h média, >= 4h longa. #}
+{% macro badge_duracao(minutos) -%}
+{%- set m = (minutos or 0) | int -%}
+{%- set nivel = 'curta' if m < 60 else ('media' if m < 240 else 'longa') -%}
+<span class="badge-duracao {{ nivel }}" title="{{ m }} minutos">
+    {%- if m < 60 -%}{{ m }} min
+    {%- else -%}{{ m // 60 }}h {{ '%02d' | format(m % 60) }}min{%- endif -%}
+</span>
+{%- endmacro %}
+
+{# "UFV CASA 4 - 4137781223" vira "UFV CASA 4" + "Placa 4137781223" em duas linhas. #}
+{% macro nome_usina(nome) -%}
+{%- if nome and ' - ' in nome -%}
+{%- set partes = nome.split(' - ', 1) -%}
+<span class="usina-nome">{{ partes[0] }}<span class="usina-sub">Placa {{ partes[1] }}</span></span>
+{%- else -%}
+<span class="usina-nome">{{ nome }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# Mensagem para listas/gráficos sem dados. #}
+{% macro estado_vazio(icone, titulo, texto='', extra_class='') -%}
+<div class="estado-vazio {{ extra_class }}">
+    <i class="bi {{ icone }}" aria-hidden="true"></i>
+    <strong>{{ titulo }}</strong>
+    {% if texto %}<span>{{ texto }}</span>{% endif %}
+</div>
+{%- endmacro %}

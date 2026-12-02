@@ -1,0 +1,129 @@
+{# Miolo do painel: faixa-resumo + cards + aviso de cookies.
+   Renderizado dentro de index.html e sozinho em /painel (atualização automática). #}
+
+{# ícone e rótulo de cada status (enum ONLINE / OFFLINE / ERRO) #}
+{% set STATUS_UI = {
+    'ONLINE':  ('online',  'bi-check-circle-fill',        'Online'),
+    'OFFLINE': ('offline', 'bi-x-circle-fill',            'Offline'),
+    'ERRO':    ('erro',    'bi-exclamation-triangle-fill', 'Erro'),
+} %}
+
+<!-- Faixa-resumo -->
+<section class="resumo" aria-label="Resumo">
+    <div class="resumo__contagens">
+        <span class="chip-resumo"><strong>{{ usinas|length }}</strong> usinas</span>
+        <span class="chip-resumo chip-online {% if not contagem.ONLINE %}is-zero{% endif %}">
+            <span class="ponto" aria-hidden="true"></span><strong>{{ contagem.ONLINE }}</strong> online
+        </span>
+        <span class="chip-resumo chip-offline {% if not contagem.OFFLINE %}is-zero{% endif %}">
+            <span class="ponto" aria-hidden="true"></span><strong>{{ contagem.OFFLINE }}</strong> offline
+        </span>
+        <span class="chip-resumo chip-erro {% if not contagem.ERRO %}is-zero{% endif %}">
+            <span class="ponto" aria-hidden="true"></span><strong>{{ contagem.ERRO }}</strong> com erro
+        </span>
+    </div>
+
+    {% if ultima_coleta %}
+    <div class="resumo__coleta {% if coleta_atrasada %}atrasada{% endif %}" role="status">
+        {% if coleta_atrasada %}
+        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+        Coleta atrasada: última às {{ ultima_coleta.strftime('%H:%M') }} de {{ ultima_coleta.strftime('%d/%m') }}
+        (há {{ ultima_coleta|duracao }}). Verifique o robô.
+        {% else %}
+        <i class="bi bi-broadcast" aria-hidden="true"></i>
+        Última coleta às {{ ultima_coleta.strftime('%H:%M') }} (há {{ ultima_coleta|duracao }})
+        {% endif %}
+    </div>
+    {% endif %}
+</section>
+
+<!-- Cards das usinas -->
+<div class="row g-4 mb-4">
+    {% for u in usinas %}
+    {% set cls, icone, rotulo = STATUS_UI.get(u.status, STATUS_UI['ERRO']) %}
+    <div class="col-12 col-lg-6 d-flex">
+        <article class="card-usina {{ cls }}" aria-label="{{ u.nome_usina }}: {{ rotulo }}">
+
+            <div class="card-usina__topo">
+                <div>
+                    <h2 class="card-usina__nome">{{ u.nome_usina }}</h2>
+                    {% if u.maps_url %}
+                    <a href="{{ u.maps_url }}" target="_blank" rel="noopener noreferrer"
+                       class="card-usina__local" title="Ver no mapa">
+                        <i class="bi bi-geo-alt" aria-hidden="true"></i>{{ u.descricao }}
+                    </a>
+                    {% elif u.descricao %}
+                    <span class="card-usina__local">
+                        <i class="bi bi-geo-alt" aria-hidden="true"></i>{{ u.descricao }}
+                    </span>
+                    {% endif %}
+                </div>
+
+                {% if u.url_monitor %}
+                <a href="{{ u.url_monitor }}" target="_blank" rel="noopener noreferrer" class="btn-monitor-link"
+                   title="Abrir portal de monitoramento" aria-label="Abrir portal de monitoramento de {{ u.nome_usina }}">
+                    <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                </a>
+                {% endif %}
+            </div>
+
+            <div class="card-usina__corpo">
+                <div class="card-usina__status">
+                    <span class="pill-status"><span class="ponto" aria-hidden="true"></span>{{ rotulo }}</span>
+                    {% if u.desde %}
+                    <div class="card-usina__tempo">{{ u.desde|duracao }}</div>
+                    <div class="card-usina__tempo-rotulo">
+                        neste status, desde {{ u.desde.strftime('%d/%m às %H:%M') }}
+                    </div>
+                    {% endif %}
+                </div>
+
+                {% if u.placas %}
+                <div class="placas">
+                    <div class="placas__titulo">
+                        Placas individuais
+                        <span>{{ u.placas_online }}/{{ u.placas|length }} online</span>
+                    </div>
+                    <div class="placas__grade">
+                        {% for placa in u.placas %}
+                        {% set p_cls, p_icone, p_rotulo = STATUS_UI.get(placa.status, STATUS_UI['ERRO']) %}
+                        <span class="placa-chip is-{{ p_cls }}" title="{{ placa.codigo_placa }}: {{ p_rotulo }}">
+                            <i class="bi {{ p_icone }}" aria-label="{{ p_rotulo }}"></i>{{ placa.codigo_placa }}
+                        </span>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+
+            <footer class="card-usina__rodape">
+                <i class="bi bi-clock" aria-hidden="true"></i>
+                Atualizado {{ u.updated_at.strftime('%d/%m/%Y %H:%M:%S') if u.updated_at else '—' }}
+            </footer>
+        </article>
+    </div>
+    {% else %}
+    <div class="col-12">
+        <div class="alert alert-info">
+            Nenhuma usina cadastrada ainda. Aguarde a primeira coleta do robô.
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<!-- Aviso de expiração dos cookies -->
+{% if cookies_info %}
+<div class="alert alert-{{ cookies_info.cor }} text-center" role="status">
+    {% if cookies_info.dias_restantes > 5 %}
+    <i class="bi bi-key me-1" aria-hidden="true"></i>
+    Cookies UFV CASA 4 expiram em <strong>{{ cookies_info.dias_restantes }} dias</strong>
+    ({{ cookies_info.expira_em }})
+    {% elif cookies_info.dias_restantes > 0 %}
+    <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>
+    <strong>ATENÇÃO:</strong> Cookies UFV CASA 4 expiram em {{ cookies_info.dias_restantes }} dias! Renove em breve.
+    {% else %}
+    <i class="bi bi-x-octagon me-1" aria-hidden="true"></i>
+    <strong>URGENTE:</strong> Cookies UFV CASA 4 expiraram! Renove AGORA.
+    {% endif %}
+</div>
+{% endif %}

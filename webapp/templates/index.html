@@ -5,315 +5,101 @@
     <meta charset="UTF-8">
     <title>Solar Dashboard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="refresh" content="120">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    {# Sem JavaScript, mantém o comportamento antigo de recarregar a página #}
+    <noscript><meta http-equiv="refresh" content="{{ refresh_segundos }}"></noscript>
     <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='img/solar.ico') }}">
-
-    <style>
-        body {
-            min-height: 100vh;
-            margin: 0;
-            padding: 0;
-            background-image: radial-gradient(circle at center, #284A88 0%, #1F3F6E 50%, #122440 100%);
-            color: #f8f9fa;
-            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        }
-
-        .top-bar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 24px;
-            margin-bottom: 32px;
-            text-align: center;
-        }
-
-        .top-bar img.logo {
-            height: 8rem;
-        }
-
-        .titulo-dashboard {
-            font-size: 5rem;
-            font-weight: 700;
-            margin-right: 14rem;
-            text-align: center;
-            width: 100%;
-            white-space: nowrap;
-        }
-
-        .card-usina {
-            border: none;
-            border-radius: 18px;
-            padding: 28px;
-            color: #fff;
-            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-            transition: transform .2s ease, box-shadow .2s ease;
-            min-height: 260px;
-            /* antes era 180px */
-            position: relative;
-            display: flex;
-            align-items: stretch;
-        }
-
-        .card-usina:hover {
-            transform: translateY(-6px);
-            box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
-        }
-
-        .btn-monitor-link {
-            position: absolute;
-            top: 12px;
-            right: 16px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 32px;
-            height: 32px;
-            border-radius: 50%;
-            background-color: #ffffff33;
-            border: 1px solid #ffffff66;
-            color: #fff;
-            cursor: pointer;
-            text-decoration: none;
-            transition: background-color 0.2s ease, transform 0.1s ease;
-        }
-
-        .btn-monitor-link:hover {
-            background-color: #ffffff66;
-            transform: scale(1.05);
-        }
-
-        .online {
-            background: linear-gradient(135deg, #28a745, #20c997);
-        }
-
-        .offline {
-            background: linear-gradient(135deg, #dc3545, #fd7e14);
-        }
-
-        .erro {
-            background: linear-gradient(135deg, #6c757d, #343a40);
-        }
-
-        .status-text {
-            font-size: 1.5rem;
-            font-weight: 600;
-        }
-
-        .alert {
-            padding: 12px 20px;
-            border-radius: 8px;
-            font-size: 0.95rem;
-        }
-
-        .alert-success {
-            background: rgba(40, 169, 145, 0.15);
-            color: #28a991;
-            border: 1px solid #28a991;
-        }
-
-        .alert-warning {
-            background: rgba(255, 193, 7, 0.15);
-            color: #ffc107;
-            border: 1px solid #ffc107;
-        }
-
-        .alert-danger {
-            background: rgba(220, 53, 69, 0.15);
-            color: #dc3545;
-            border: 1px solid #dc3545;
-        }
-
-        @media (min-width: 992px) {
-            .card-usina {
-                height: 260px;
-                /* ajuste fino aqui */
-            }
-        }
-
-        @media (max-width: 768px) {
-
-            .top-bar img.logo {
-                height: 50px;
-            }
-
-            .titulo-dashboard {
-                font-size: 1.6rem !important;
-                white-space: nowrap;
-            }
-
-            .card-usina {
-                min-height: 140px;
-                padding: 20px;
-            }
-
-            .status-text {
-                font-size: 1.2rem;
-            }
-
-            .alert {
-                font-size: 0.85rem;
-                padding: 10px 15px;
-            }
-
-            .container {
-                padding-left: 15px;
-                padding-right: 15px;
-            }
-
-            .top-bar {
-                margin-bottom: 24px;
-            }
-        }
-
-        @media (max-width: 480px) {
-
-            .logo {
-                height: 40px !important;
-            }
-
-            .titulo-dashboard {
-                font-size: 1.3rem !important;
-                white-space: nowrap;
-            }
-
-            .card-usina {
-                min-height: 120px;
-                padding: 16px;
-            }
-
-            .card-usina h4 {
-                font-size: 1.1rem;
-            }
-
-            .status-text {
-                font-size: 1rem;
-            }
-
-            small {
-                font-size: 0.75rem;
-            }
-        }
-    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/theme.css') }}" rel="stylesheet">
 </head>
 
 <body>
     <div class="container py-4 py-md-5">
-        <!-- Topo: Logo + Título -->
-        <div class="top-bar text-center">
-            <a href="http://10.254.2.200:5001/login" target="_blank">
-                <img src="{{ url_for('static', filename='img/atlanta-logo.png') }}" alt="Atlanta" class="logo mb-2">
+        <!-- Topo: logo | título | relógio -->
+        <header class="top-bar">
+            <a href="{{ paradas_url }}" target="_blank" rel="noopener noreferrer" title="Abrir sistema de paradas">
+                <img src="{{ url_for('static', filename='img/atlanta-logo.png') }}" alt="Atlanta" class="logo">
             </a>
-            <h1 class="titulo-dashboard">Usinas Solares</h1>
-        </div>
-
-        <!-- Cards das usinas -->
-        <div class="row g-4 mb-4">
-            {% for u in usinas %}
-            {% set cls = 'online' if u.status == 'ONLINE' else ('offline' if u.status == 'OFFLINE' else 'erro') %}
-            <div class="col-12 col-md-6">
-                <div class="card-usina {{ cls }}">
-                    <div class="w-100">
-                        <div class="row">
-                            <!-- COLUNA ESQUERDA: infos gerais -->
-                            <div class="col-12 col-lg-6">
-                                <h4 class="mb-3">{{ u.nome_usina }}</h4>
-
-                                {% if u.maps_url %}
-                                <a href="{{ u.maps_url }}" target="_blank"
-                                    class="text-decoration-none text-white d-inline-flex align-items-center mb-1">
-                                    <span class="me-2">{{ u.descricao }}</span>
-                                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor"
-                                        class="bi bi-map" viewBox="0 0 16 16">
-                                        <path fill-rule="evenodd"
-                                            d="M15.817.113A.5.5 0 0 1 16 .5v14a.5.5 0 0 1-.402.49l-5 1a.5.5 0 0 1-.196 0L5.5 15.01l-4.902.98A.5.5 0 0 1 0 15.5v-14a.5.5 0 0 1 .402-.49l5-1a.5.5 0 0 1 .196 0L10.5.99l4.902-.98a.5.5 0 0 1 .415.103M10 1.91l-4-.8v12.98l4 .8zm1 12.98 4-.8V1.11l-4 .8zm-6-.8V1.11l-4 .8v12.98z" />
-                                    </svg>
-                                </a>
-                                {% else %}
-                                <p class="mb-1 text-white">
-                                    {{ u.descricao }}
-                                </p>
-                                {% endif %}
-
-                                <p class="status-text mb-2">
-                                    {% if u.status == 'ONLINE' %}
-                                    🟢 Online
-                                    {% elif u.status == 'OFFLINE' %}
-                                    🔴 Offline
-                                    {% else %}
-                                    ⚠️ Erro
-                                    {% endif %}
-                                </p>
-
-                                <small class="d-block mb-3">
-                                    Última atualização:<br>
-                                    {{ u.updated_at.strftime('%d/%m/%Y %H:%M:%S') if u.updated_at }}
-                                </small>
-                            </div>
-
-                            <!-- COLUNA DIREITA: subcard de placas -->
-                            <div class="col-12 col-lg-6 d-flex align-items-stretch">
-                                {% if u.nome_usina == 'UFV CASA 4' and u.placas %}
-                                <div class="bg-dark bg-opacity-25 rounded-3 p-2 ms-lg-3 me-lg-4 w-100">
-                                    <div class="fw-semibold mb-2" style="font-size: 0.9rem;">
-                                        Placas individuais
-                                    </div>
-                                    {% for placa in u.placas %}
-                                    <div class="d-flex align-items-center mb-1" style="font-size: 0.85rem;">
-                                        {% if placa.status == 'ONLINE' %}
-                                        <span class="me-2" style="font-size: 1rem;">🟢</span>
-                                        {% elif placa.status == 'OFFLINE' %}
-                                        <span class="me-2" style="font-size: 1rem;">🔴</span>
-                                        {% else %}
-                                        <span class="me-2" style="font-size: 1rem;">⚠️</span>
-                                        {% endif %}
-                                        <span>{{ placa.codigo_placa }}</span>
-                                    </div>
-                                    {% endfor %}
-                                </div>
-                                {% endif %}
-                            </div>
-                        </div>
-                    </div>
-
-                    {% if u.url_monitor %}
-                    <a href="{{ u.url_monitor }}" target="_blank" class="btn-monitor-link">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor"
-                            class="bi bi-link" viewBox="0 0 16 16">
-                            <path
-                                d="M6.354 5.5H4a3 3 0 0 0 0 6h3a3 3 0 0 0 2.83-4H9q-.13 0-.25.031A2 2 0 0 1 7 10.5H4a2 2 0 1 1 0-4h1.535c.218-.376.495-.714.82-1z" />
-                            <path
-                                d="M9 5.5a3 3 0 0 0-2.83 4h1.098A2 2 0 0 1 9 6.5h3a2 2 0 1 1 0 4h-1.535a4 4 0 0 1-.82 1H12a3 3 0 1 0 0-6z" />
-                        </svg>
-                    </a>
-                    {% endif %}
-                </div>
+            <div class="top-bar__titulo">
+                <h1 class="titulo-dashboard">Usinas Solares</h1>
+                <p class="subtitulo-dashboard">Monitoramento das usinas fotovoltaicas</p>
             </div>
-            {% else %}
-            <div class="col-12">
-                <div class="alert alert-info">
-                    Nenhuma usina cadastrada ainda. Aguarde a primeira coleta do robô.
-                </div>
+            <div class="relogio" aria-hidden="true">
+                <div class="relogio__hora" id="relogio-hora">{{ agora.strftime('%H:%M') }}</div>
+                <div class="relogio__data" id="relogio-data">{{ agora.strftime('%d/%m/%Y') }}</div>
             </div>
-            {% endfor %}
-        </div>
+        </header>
 
-        <!-- Badge de cookies -->
-        {% if cookies_info %}
-        <div class="alert alert-{{ cookies_info.cor }} text-center">
-            {% if cookies_info.dias_restantes > 5 %}
-            🔑 Cookies UFV CASA 4 expiram em <strong>{{ cookies_info.dias_restantes }} dias</strong> ({{
-            cookies_info.expira_em }})
-            {% elif cookies_info.dias_restantes > 0 %}
-            ⚠️ <strong>ATENÇÃO:</strong> Cookies UFV CASA 4 expiram em {{ cookies_info.dias_restantes }} dias! Renove em
-            breve.
-            {% else %}
-            ❌ <strong>URGENTE:</strong> Cookies UFV CASA 4 expiraram! Renove AGORA.
-            {% endif %}
-        </div>
-        {% endif %}
+        <main id="painel" aria-live="polite">
+            {% include "_painel.html" %}
+        </main>
 
+        <footer class="rodape-painel" id="estado-refresh" role="status">
+            <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
+            <span>Atualiza automaticamente a cada {{ (refresh_segundos / 60)|round|int }} min</span>
+        </footer>
     </div>
+
+    <div class="barra-refresh" id="barra-refresh" aria-hidden="true"></div>
+
+    <script>
+        (function () {
+            const REFRESH_MS = {{ refresh_segundos|int }} * 1000;
+            const URL_PAINEL = "{{ url_for('painel_parcial') }}";
+            const painel = document.getElementById('painel');
+            const barra = document.getElementById('barra-refresh');
+            const estado = document.getElementById('estado-refresh');
+            const estadoTexto = estado.querySelector('span');
+            const hora = document.getElementById('relogio-hora');
+            const data = document.getElementById('relogio-data');
+
+            const fmtHora = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
+            const fmtData = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+
+            function tickRelogio() {
+                const agora = new Date();
+                hora.textContent = fmtHora.format(agora);
+                data.textContent = fmtData.format(agora);
+            }
+
+            function reiniciarBarra() {
+                barra.style.transition = 'none';
+                barra.style.width = '0';
+                void barra.offsetWidth; // força o reflow para a animação recomeçar
+                barra.style.transition = 'width ' + REFRESH_MS + 'ms linear';
+                barra.style.width = '100%';
+            }
+
+            async function atualizar() {
+                try {
+                    const resp = await fetch(URL_PAINEL, { cache: 'no-store' });
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    painel.innerHTML = await resp.text();
+                    estado.classList.remove('erro-rede');
+                    estadoTexto.textContent = 'Atualizado às ' + fmtHora.format(new Date()) +
+                        ' · próxima atualização em ' + Math.round(REFRESH_MS / 60000) + ' min';
+                } catch (e) {
+                    // mantém os últimos dados na tela e avisa
+                    estado.classList.add('erro-rede');
+                    estadoTexto.textContent = 'Sem conexão com o servidor às ' + fmtHora.format(new Date()) +
+                        '. Os dados podem estar desatualizados; nova tentativa em ' +
+                        Math.round(REFRESH_MS / 60000) + ' min.';
+                }
+                reiniciarBarra();
+            }
+
+            tickRelogio();
+            setInterval(tickRelogio, 1000);
+            reiniciarBarra();
+            setInterval(atualizar, REFRESH_MS);
+
+            // Recarrega a página inteira a cada 30 min para pegar CSS/JS novos após um deploy
+            setTimeout(function () { location.reload(); }, 30 * 60 * 1000);
+        })();
+    </script>
 </body>
 
 </html>
